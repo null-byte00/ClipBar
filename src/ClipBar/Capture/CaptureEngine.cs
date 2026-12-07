@@ -452,8 +452,11 @@ public sealed class CaptureEngine : ICaptureEngine
                 if (State == EngineState.Starting) SetState(EngineState.Buffering);
                 PruneExpired(epoch);
                 // вотчдог звука: раз в ~10с проверяем, что в сегментах есть аудиопакеты
-                if (++_audioCheckTicks >= 40 && !_audioProbing)
+                if (++_audioCheckTicks >= 40)
+                {
+                    _audioCheckTicks = 0;
                     _ = AudioWatchdogAsync(epoch);
+                }
             }
         }
         catch (Exception ex)
@@ -464,26 +467,26 @@ public sealed class CaptureEngine : ICaptureEngine
 
     int _audioCheckTicks;
     int _audioMisses;
-    bool _audioProbing;
 
-    // Звук может тихо умереть (ffmpeg продолжает писать видео без аудиопакетов).
-    // Два пропуска подряд → перезапускаем захват, звук возвращается.
-    async Task AudioWatchdogAsync(int epoch)
+    // Звук может тихо умереть: помпа пайпа выходит или встаёт (ffmpeg закрыл pipe /
+    // перестал читать), а ffmpeg продолжает писать сегменты без аудиопакетов.
+    // Проверяем живость помп in-process — без запуска ffprobe (его консольное
+    // окно мигало на экране). Два пропуска подряд → перезапускаем захват.
+    // Во время записи рестартить нельзя: новый epoch рвёт трекинг сегментов
+    // и сохранение теряет всё, что было записано до рестарта.
+    Task AudioWatchdogAsync(int epoch)
     {
-        _audioProbing = true;
         try
         {
             var s = _settings.Current;
-            if (!s.RecordSystemAudio && !s.RecordMic) { _audioMisses = 0; return; }
-            var all = _segments.OfEpoch(epoch);
-            if (all.Count < 6) return;
-            var probe = all[^2];   // самый свежий может быть ещё не дописан
-            if (!File.Exists(probe.Path)) return;
-            if (await SegmentHasAudioAsync(probe.Path)) { _audioMisses = 0; return; }
+            if (!s.RecordSystemAudio && !s.RecordMic) { _audioMisses = 0; return Task.CompletedTask; }
+            var session = _audioSession;
+            if (session is null || session.IsHealthy) { _audioMisses = 0; return Task.CompletedTask; }
 
             _audioMisses++;
-            Log.Warn($"Audio watchdog: no audio packets in {Path.GetFileName(probe.Path)} (miss {_audioMisses})");
-            if (_audioMisses < 2 || epoch != _epoch || !_wantRunning || _restartScheduled) return;
+            Log.Warn($"Audio watchdog: audio pipe unhealthy (miss {_audioMisses})");
+            if (IsRecording || _audioMisses < 2 || epoch != _epoch || !_wantRunning || _restartScheduled)
+                return Task.CompletedTask;
             _restartScheduled = true;
             _ = Task.Run(async () =>
             {
@@ -492,7 +495,7 @@ public sealed class CaptureEngine : ICaptureEngine
                     await _lifecycle.WaitAsync();
                     try
                     {
-                        if (!_wantRunning || epoch != _epoch) return;
+                        if (!_wantRunning || epoch != _epoch || IsRecording) return;
                         Log.Warn("Audio watchdog: restarting capture (audio died)");
                         await StopCaptureProcessAsync();
                         await StartCaptureProcessAsync();
@@ -502,9 +505,9 @@ public sealed class CaptureEngine : ICaptureEngine
                 catch (Exception ex) { Log.Error("Audio watchdog restart failed", ex); }
                 finally { _restartScheduled = false; _audioMisses = 0; }
             });
+            return Task.CompletedTask;
         }
-        catch (Exception ex) { Log.Warn($"Audio watchdog failed: {ex.Message}"); }
-        finally { _audioProbing = false; }
+        catch (Exception ex) { Log.Warn($"Audio watchdog failed: {ex.Message}"); return Task.CompletedTask; }
     }
 
     // Защита от рассинхрона: перед сохранением записи/отката дочитываем ВЕСЬ список сегментов

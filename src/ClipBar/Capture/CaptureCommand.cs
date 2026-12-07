@@ -110,7 +110,7 @@ internal static class CaptureCommand
 
     static string AudioInput(string pipe, int offsetMs)
     {
-        var sb = new StringBuilder("-use_wallclock_as_timestamps 0 -thread_queue_size 1024 -f f32le -ar 48000 -ac 2");
+        var sb = new StringBuilder("-use_wallclock_as_timestamps 0 -thread_queue_size 8192 -f f32le -ar 48000 -ac 2");
         if (offsetMs != 0) sb.Append($" -itsoffset {F(offsetMs / 1000.0)}");
         sb.Append($" -i {Ffmpeg.Q(pipe)}");
         return sb.ToString();

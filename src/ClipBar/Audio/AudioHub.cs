@@ -337,6 +337,7 @@ public sealed class AudioHub : IAudioHub
         public int SampleRate => AudioFormatConverter.TargetSampleRate;
         public int Channels => 2;
         public string SampleFormat => "f32le";
+        public bool IsHealthy => (_system?.IsHealthy ?? true) && (_mic?.IsHealthy ?? true);
 
         public AudioPipeSession(AudioHub hub, SourceState? system, SourceState? mic)
         {
@@ -382,6 +383,18 @@ public sealed class AudioHub : IAudioHub
         readonly CancellationTokenSource _cts = new();
         Task? _pumpTask;
         int _disposed;
+        volatile bool _died;
+        long _lastWriteMs;
+
+        public bool IsHealthy
+        {
+            get
+            {
+                if (_disposed != 0 || _died) return false;
+                var last = Interlocked.Read(ref _lastWriteMs);
+                return last == 0 || Environment.TickCount64 - last < 3000;
+            }
+        }
 
         public PipePump(string pipeName, SourceState source)
         {
@@ -407,8 +420,10 @@ public sealed class AudioHub : IAudioHub
             catch (Exception ex)
             {
                 Log.Error($"AudioHub: pipe wait-for-connection failed: {ex.Message}");
+                _died = true;
                 return;
             }
+            Interlocked.Exchange(ref _lastWriteMs, Environment.TickCount64);
 
             var buf = new float[FramesPerChunk * 2];
             var bytes = new byte[buf.Length * sizeof(float)];
@@ -448,6 +463,7 @@ public sealed class AudioHub : IAudioHub
                     {
                         break;
                     }
+                    Interlocked.Exchange(ref _lastWriteMs, Environment.TickCount64);
                     written++;
                 }
             }
@@ -460,7 +476,10 @@ public sealed class AudioHub : IAudioHub
                 AudioNative.LeaveMmcss(mmcss);
             }
             if (!token.IsCancellationRequested)
+            {
+                _died = true;
                 Log.Warn("AudioHub: pipe pump exited while capture still running");
+            }
         }
 
         public void Dispose()

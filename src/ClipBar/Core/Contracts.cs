@@ -62,6 +62,7 @@ public interface IAudioPipeSession : IDisposable
     int SampleRate { get; }
     int Channels { get; }
     string SampleFormat { get; }
+    bool IsHealthy { get; }
     void Start();
 }
 
