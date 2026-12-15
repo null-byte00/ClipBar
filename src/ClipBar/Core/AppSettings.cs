@@ -10,7 +10,7 @@ public sealed class AppSettings
     public int MonitorIndex { get; set; } = 0;
     public int Fps { get; set; } = 60;
     public int OutputHeight { get; set; } = 0;
-    public string Encoder { get; set; } = "auto";
+    public string Encoder { get; set; } = "libx264";
     public int VideoBitrateKbps { get; set; } = 20000;
     public bool CaptureCursor { get; set; } = true;
 
